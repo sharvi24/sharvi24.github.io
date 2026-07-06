@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>What Is Linear Probing?, Sharvi Tomar</title>
+  <meta name="description" content="A field guide to linear probing in interpretability: the idea, what it found in BERT and Othello-GPT, and why probe accuracy is not the same thing as understanding a model.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400;1,8..60,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css">
+
+  <!-- GoatCounter: privacy-friendly, cookieless analytics -->
+  <script data-goatcounter="https://tomarsharvi24.goatcounter.com/count"
+    async src="//gc.zgo.at/count.js"></script>
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="wrap">
+      <nav class="site-nav">
+        <a class="wordmark" href="../index.html">Sharvi Tomar</a>
+        <span class="links">
+          <a href="index.html">Blog</a>
+          <a href="../index.html">Home</a>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <div class="post-header">
+      <p class="post-meta">22 June 2026</p>
+      <h1>What Is Linear Probing?</h1>
+    </div>
+
+    <article class="post">
+
+      <p>
+        A linear probe is about as simple as interpretability tools get.
+        Freeze a trained network, pull out its hidden activations at some
+        layer, and train a small linear classifier on top to predict a
+        property you care about. If the classifier does well, that property
+        is, in some statistical sense, "in there." If it does badly, either
+        the model doesn't represent the property, or it represents it in a
+        way a straight line can't read off.
+        <a href="https://arxiv.org/abs/1610.01644">Alain and Bengio introduced the idea in 2016</a>
+        to study how representations evolve across the layers of a CNN, and
+        it has since become one of the most widely used tools in the field.
+      </p>
+
+      <h2>The idea</h2>
+
+      <p>
+        The setup is always the same three pieces: a frozen base model, a
+        chosen layer to tap, and a tiny classifier trained only on that
+        layer's output.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 680 220" role="img" aria-label="Diagram of a linear probe attached to a frozen model">
+          <defs>
+            <marker id="lp-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"></path>
+            </marker>
+          </defs>
+
+          <text x="340" y="14" text-anchor="middle" style="font-size:12px;font-style:italic;fill:var(--text-muted)">frozen pretrained model</text>
+
+          <rect x="20" y="30" width="70" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="55" y="54" text-anchor="middle" style="font-size:13px;fill:var(--text)">L1</text>
+
+          <rect x="130" y="30" width="70" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="165" y="54" text-anchor="middle" style="font-size:13px;fill:var(--text)">L2</text>
+
+          <rect x="240" y="30" width="70" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="275" y="54" text-anchor="middle" style="font-size:13px;fill:var(--text)">L3</text>
+
+          <rect x="350" y="30" width="70" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="385" y="54" text-anchor="middle" style="font-size:13px;fill:var(--text)">L4</text>
+
+          <rect x="460" y="30" width="70" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="495" y="54" text-anchor="middle" style="font-size:13px;fill:var(--text)">L5</text>
+
+          <rect x="560" y="30" width="100" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="610" y="54" text-anchor="middle" style="font-size:12px;fill:var(--text)">model output</text>
+
+          <line x1="90" y1="50" x2="128" y2="50" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+          <line x1="200" y1="50" x2="238" y2="50" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+          <line x1="310" y1="50" x2="348" y2="50" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+          <line x1="420" y1="50" x2="458" y2="50" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+          <line x1="530" y1="50" x2="558" y2="50" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+
+          <line x1="275" y1="70" x2="275" y2="128" style="stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4 3" marker-end="url(#lp-arrow)"></line>
+          <text x="285" y="105" style="font-size:11px;font-style:italic;fill:var(--text-muted)">reads activations,</text>
+          <text x="285" y="119" style="font-size:11px;font-style:italic;fill:var(--text-muted)">doesn't change them</text>
+
+          <rect x="230" y="138" width="100" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="280" y="162" text-anchor="middle" style="font-size:12px;fill:var(--text)">linear probe</text>
+
+          <line x1="330" y1="158" x2="398" y2="158" style="stroke:var(--accent);stroke-width:1.5" marker-end="url(#lp-arrow)"></line>
+
+          <rect x="400" y="138" width="120" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.5"></rect>
+          <text x="460" y="162" text-anchor="middle" style="font-size:12px;fill:var(--text)">predicted label</text>
+
+          <text x="280" y="196" text-anchor="middle" style="font-size:11px;font-style:italic;fill:var(--text-muted)">only this box trains</text>
+        </svg>
+        <figcaption>The base model never sees a gradient from the probe. Only the small linear classifier on the lower path is trained.</figcaption>
+      </figure>
+
+      <p>
+        That last point matters. The base network's weights stay frozen
+        throughout, so the probe can only succeed by reading out information
+        that was already there, not by quietly teaching the model something
+        new.
+      </p>
+
+      <h2>What it looks like in practice</h2>
+
+      <p>
+        One of the cleanest demonstrations is
+        <a href="https://aclanthology.org/P19-1452/">Tenney, Das, and Pavlick's 2019 study of BERT</a>.
+        They trained probes for a whole stack of classic NLP tasks, part-of-speech
+        tagging, parsing, semantic role labeling, coreference, at every layer
+        of the model, and found that the tasks became easy for a linear
+        probe in roughly the order you'd expect from a traditional NLP
+        pipeline: surface-level tags first, then syntax, then increasingly
+        semantic properties, as you move deeper into the network.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 640 340" role="img" aria-label="Illustrative chart of probe accuracy rising at different depths for different task types">
+          <line x1="60" y1="30" x2="60" y2="260" style="stroke:var(--text-muted);stroke-width:1"></line>
+          <line x1="60" y1="260" x2="600" y2="260" style="stroke:var(--text-muted);stroke-width:1"></line>
+
+          <text x="22" y="150" transform="rotate(-90 22 150)" text-anchor="middle" style="font-size:11px;font-style:italic;fill:var(--text-muted)">probe accuracy</text>
+          <text x="80" y="278" style="font-size:11px;font-style:italic;fill:var(--text-muted)">earlier layers</text>
+          <text x="580" y="278" text-anchor="end" style="font-size:11px;font-style:italic;fill:var(--text-muted)">later layers</text>
+
+          <path d="M70,225 C110,225 130,70 180,60 C260,55 420,55 580,55" style="fill:none;stroke:var(--accent);stroke-width:1.6"></path>
+          <path d="M70,232 C160,232 230,140 300,90 C380,65 480,62 580,60" style="fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:6 4"></path>
+          <path d="M70,238 C300,238 380,200 450,130 C500,95 545,75 580,68" style="fill:none;stroke:var(--accent);stroke-width:1.6;stroke-dasharray:1.5 4"></path>
+
+          <line x1="60" y1="312" x2="84" y2="312" style="stroke:var(--accent);stroke-width:1.6"></line>
+          <text x="90" y="316" style="font-size:11px;fill:var(--text)">surface (e.g. part-of-speech)</text>
+
+          <line x1="230" y1="312" x2="254" y2="312" style="stroke:var(--accent);stroke-width:1.6;stroke-dasharray:6 4"></line>
+          <text x="260" y="316" style="font-size:11px;fill:var(--text)">syntax</text>
+
+          <line x1="400" y1="312" x2="424" y2="312" style="stroke:var(--accent);stroke-width:1.6;stroke-dasharray:1.5 4"></line>
+          <text x="430" y="316" style="font-size:11px;fill:var(--text)">semantics / coreference</text>
+        </svg>
+        <figcaption>Illustrative sketch of the general pattern, not a reproduction of any paper's actual numbers. Tenney et al. found surface properties become linearly decodable earlier in the network, with more semantic ones emerging deeper in.</figcaption>
+      </figure>
+
+      <p>
+        It's a satisfying picture: the network seems to rediscover a
+        pipeline that NLP researchers built by hand for decades. It's also a
+        picture that later work pushed back on, more on that below.
+      </p>
+
+      <h2>A clean example: Othello-GPT</h2>
+
+      <p>
+        Probing gets more interesting once the property you're looking for
+        isn't a linguistic label but a piece of the world the model was
+        never explicitly told about. Othello-GPT is a transformer trained on
+        nothing but sequences of legal Othello moves, with no notion of a
+        board built in.
+        <a href="https://www.neelnanda.io/mechanistic-interpretability/othello">Nanda, Lee, and Wattenberg</a>
+        found that a linear probe can recover the entire board state from
+        the model's activations, as long as the probe is asked to predict
+        "mine" versus "theirs" rather than "black" versus "white," since the
+        model tracks the game from the current player's perspective rather
+        than by color.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 200 220" role="img" aria-label="Simplified grid sketch of mine, theirs, and empty board squares">
+          <rect x="20" y="20" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="60" y="20" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="100" y="20" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="140" y="20" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+
+          <rect x="20" y="60" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="60" y="60" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <circle cx="120" cy="80" r="11" style="fill:var(--accent)"></circle>
+          <rect x="100" y="60" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <circle cx="160" cy="80" r="11" style="fill:none;stroke:var(--accent);stroke-width:1.6"></circle>
+          <rect x="140" y="60" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+
+          <rect x="20" y="100" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="60" y="100" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <circle cx="120" cy="120" r="11" style="fill:none;stroke:var(--accent);stroke-width:1.6"></circle>
+          <rect x="100" y="100" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <circle cx="160" cy="120" r="11" style="fill:var(--accent)"></circle>
+          <rect x="140" y="100" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+
+          <rect x="20" y="140" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="60" y="140" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="100" y="140" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+          <rect x="140" y="140" width="40" height="40" style="fill:none;stroke:var(--accent);stroke-width:1.3"></rect>
+
+          <circle cx="20" cy="200" r="7" style="fill:var(--accent)"></circle>
+          <text x="34" y="204" style="font-size:11px;fill:var(--text-muted)">mine</text>
+          <circle cx="100" cy="200" r="7" style="fill:none;stroke:var(--accent);stroke-width:1.6"></circle>
+          <text x="114" y="204" style="font-size:11px;fill:var(--text-muted)">theirs</text>
+        </svg>
+        <figcaption>A simplified sketch of the idea: probing each square for mine / theirs / empty rather than black / white. Not the model's actual board state, just the concept.</figcaption>
+      </figure>
+
+      <p>
+        What makes this example stand out is that the result didn't stop at
+        correlation. The same researchers used the probe's own direction in
+        activation space to edit the model's internal board, and the
+        model's subsequent moves changed to match the edited board. That's
+        the part probing alone can't give you: knowing a direction
+        correlates with a property is different from knowing the model
+        relies on that direction. More on how that's tested in my
+        <a href="what-is-activation-patching.html">activation patching post</a>.
+      </p>
+
+      <h2>The catch</h2>
+
+      <p>
+        A probe's accuracy is a property of the probe as much as the
+        representation. Give a sufficiently flexible classifier enough
+        hidden units and enough training data, and it can learn to predict
+        almost anything from almost any input, including pure noise.
+        <a href="https://arxiv.org/abs/1909.03368">Hewitt and Liang's 2019 control tasks</a>
+        made this concrete: they paired each real linguistic task with a
+        control task where the labels were randomly reassigned per word
+        type, something a probe could only solve by memorization, and
+        proposed selectivity, the gap between accuracy on the real task and
+        the control task, as a better measure of whether a probe is reading
+        the representation or just being a flexible learner sitting on top
+        of it.
+      </p>
+
+      <p>
+        This kind of scrutiny has also been turned on the pipeline finding
+        from the section above. A 2022 follow-up,
+        <a href="https://aclanthology.org/2022.coling-1.278/">Niu, Lu, and Penn</a>,
+        re-examined Tenney et al.'s layer-ordering result with a new probe
+        design and concluded that the clean pipeline story doesn't hold up
+        as a precise empirical claim, even if BERT's representations are
+        linguistically structured in some form. None of this makes linear
+        probing useless. It means a probe answers a narrower question than
+        it looks like it answers: not "does the model represent X," but
+        "can a linear function recover X from this layer, given everything
+        else held fixed."
+        (<a href="https://direct.mit.edu/coli/article/48/1/207/107571/Probing-Classifiers-Promises-Shortcomings-and">Belinkov's 2022 survey</a>
+        is a good overview of this literature.)
+      </p>
+
+      <h2>Probing without training a probe</h2>
+
+      <p>
+        A related family of tools skips the training step entirely. The
+        <a href="https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens">logit lens</a>,
+        introduced by the researcher nostalgebraist in 2020, takes a
+        GPT-style model's own unembedding matrix, normally used only at the
+        very last layer, and applies it to every intermediate layer instead,
+        treating the residual stream as a running draft of the final answer.
+        The <a href="https://arxiv.org/abs/2303.08112">tuned lens</a>, from
+        Belrose and colleagues in 2023, improves on this by learning a
+        small per-layer correction, since intermediate layers aren't always
+        in quite the same coordinate system as the final one.
+      </p>
+
+      <p>
+        These tools are sometimes described as a kind of free probe: a
+        read-out of intermediate computation without fitting anything to
+        labeled data. They share probing's central limitation, though.
+        Showing that information is decodable, whether by a trained
+        classifier or a fixed projection, is still not the same as showing
+        the model uses it.
+      </p>
+
+      <h2>Where this leaves us</h2>
+
+      <p>
+        Linear probing is a measurement tool, and a genuinely useful one.
+        It's cheap, it's simple enough to reason about, and the linear
+        representation hypothesis it leans on has held up surprisingly well
+        across very different settings. But it answers a "what's in here"
+        question, not a "what does the model do with it" question. This
+        kind of probe is also the simplest tool in a larger toolbox; some of
+        my own work pushes past measuring decodability into asking what
+        shape that information takes, more on that in my
+        <a href="geometry-of-ordinal-representations.html">post on ordinal representations</a>.
+        For the causal question, the tool of choice in mechanistic
+        interpretability is activation patching, which I write about
+        <a href="what-is-activation-patching.html">here</a>.
+      </p>
+
+    </article>
+
+    <div class="post-footer-nav">
+      <a href="index.html">&larr; Back to all posts</a>
+      <p class="view-count" id="view-count"></p>
+    </div>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      &copy; 2026 Sharvi Tomar.
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var el = document.getElementById('view-count');
+      if (!el) return;
+      var path = encodeURIComponent(window.location.pathname);
+      fetch('https://tomarsharvi24.goatcounter.com/counter/' + path + '.json')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(r); })
+        .then(function (data) {
+          if (data && data.count) {
+            el.textContent = data.count + ' views';
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
+
+</body>
+</html>

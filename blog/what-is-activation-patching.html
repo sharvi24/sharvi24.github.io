@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>What Is Activation Patching?, Sharvi Tomar</title>
+  <meta name="description" content="How activation patching works, why it's more useful than just probing, and what it has found in practice, from ROME's factual tracing to IOI circuits in GPT-2.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400;1,8..60,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css">
+
+  <!-- GoatCounter: privacy-friendly, cookieless analytics -->
+  <script data-goatcounter="https://tomarsharvi24.goatcounter.com/count"
+    async src="//gc.zgo.at/count.js"></script>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+    onload="renderMathInElement(document.body, {
+      delimiters: [
+        {left: '$$', right: '$$', display: true},
+        {left: '$', right: '$', display: false}
+      ]
+    });">
+  </script>
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="wrap">
+      <nav class="site-nav">
+        <a class="wordmark" href="../index.html">Sharvi Tomar</a>
+        <span class="links">
+          <a href="index.html">Blog</a>
+          <a href="../index.html">Home</a>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <div class="post-header">
+      <p class="post-meta">22 June 2026</p>
+      <h1>What Is Activation Patching?</h1>
+    </div>
+
+    <article class="post">
+
+      <p>
+        A linear probe tells you whether a property can be read off a
+        layer's activations. Activation patching asks the harder question:
+        does the model actually use it? The two questions sound similar, but
+        their answers can diverge sharply. A probe can succeed on
+        information the model computed as a side effect and never used again.
+        Activation patching cuts through that by making a targeted
+        intervention: swap some activations from one run into another run,
+        observe whether the output changes in the direction you'd predict,
+        and use that to infer causality.
+      </p>
+
+      <h2>The basic setup</h2>
+
+      <p>
+        You run the model twice. First, a <em>clean</em> run on an input
+        where the model gives the answer you're interested in. Second, a
+        <em>corrupted</em> run on a modified input where the model gives a
+        different answer. Then you run the corrupted input a third time,
+        but midway through, you overwrite some subset of the activations
+        with their values from the clean run. If patching that subset is
+        enough to flip the output from the corrupted answer back toward the
+        clean answer, you have evidence that those activations are causally
+        important.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 660 310" role="img" aria-label="Three-pass diagram of activation patching: clean run, corrupted run, and patch run">
+          <defs>
+            <marker id="ap-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"></path>
+            </marker>
+          </defs>
+
+          <!-- Clean run -->
+          <text x="16" y="42" style="font-size:11px;font-style:italic;fill:var(--text-muted)">clean run</text>
+          <rect x="14" y="52" width="56" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="42" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">input</text>
+          <line x1="70" y1="68" x2="100" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="100" y="52" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="126" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">L1</text>
+          <line x1="152" y1="68" x2="178" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="178" y="52" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="204" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">L2</text>
+          <line x1="230" y1="68" x2="256" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="256" y="52" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="282" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">L3</text>
+          <line x1="308" y1="68" x2="334" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="334" y="52" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="360" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">L4</text>
+          <line x1="386" y1="68" x2="412" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="412" y="52" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="438" y="72" text-anchor="middle" style="font-size:11px;fill:var(--text)">L5</text>
+          <line x1="464" y1="68" x2="490" y2="68" style="stroke:var(--accent);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="490" y="52" width="80" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="530" y="69" text-anchor="middle" style="font-size:11px;fill:var(--text)">clean</text>
+          <text x="530" y="80" text-anchor="middle" style="font-size:11px;fill:var(--text)">answer</text>
+
+          <!-- Corrupted run -->
+          <text x="16" y="138" style="font-size:11px;font-style:italic;fill:var(--text-muted)">corrupted run</text>
+          <rect x="14" y="148" width="56" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="42" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">input*</text>
+          <line x1="70" y1="164" x2="100" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="100" y="148" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="126" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L1</text>
+          <line x1="152" y1="164" x2="178" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="178" y="148" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="204" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L2</text>
+          <line x1="230" y1="164" x2="256" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="256" y="148" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="282" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L3</text>
+          <line x1="308" y1="164" x2="334" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="334" y="148" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="360" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L4</text>
+          <line x1="386" y1="164" x2="412" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="412" y="148" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="438" y="168" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L5</text>
+          <line x1="464" y1="164" x2="490" y2="164" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="490" y="148" width="80" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="530" y="165" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">corrupted</text>
+          <text x="530" y="176" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">answer</text>
+
+          <!-- Patch run -->
+          <text x="16" y="234" style="font-size:11px;font-style:italic;fill:var(--text-muted)">patch run</text>
+          <rect x="14" y="244" width="56" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="42" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">input*</text>
+          <line x1="70" y1="260" x2="100" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="100" y="244" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="126" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L1</text>
+          <line x1="152" y1="260" x2="178" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+
+          <!-- L2 gets patched: bolder outline, clean value injected from above -->
+          <rect x="178" y="244" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:2.2"></rect>
+          <text x="204" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text)">L2</text>
+          <!-- Arrow from clean run L2 down to patch run L2 -->
+          <line x1="204" y1="84" x2="204" y2="242" style="stroke:var(--accent);stroke-width:1.3;stroke-dasharray:3 3" marker-end="url(#ap-arrow)"></line>
+          <text x="210" y="200" style="font-size:10px;font-style:italic;fill:var(--accent)">patch</text>
+
+          <line x1="230" y1="260" x2="256" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="256" y="244" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="282" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L3</text>
+          <line x1="308" y1="260" x2="334" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="334" y="244" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="360" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L4</text>
+          <line x1="386" y1="260" x2="412" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="412" y="244" width="52" height="32" rx="3" style="fill:none;stroke:var(--accent-soft);stroke-width:1.4;stroke-dasharray:4 2"></rect>
+          <text x="438" y="264" text-anchor="middle" style="font-size:11px;fill:var(--text-muted)">L5</text>
+          <line x1="464" y1="260" x2="490" y2="260" style="stroke:var(--accent-soft);stroke-width:1.3" marker-end="url(#ap-arrow)"></line>
+          <rect x="490" y="244" width="80" height="32" rx="3" style="fill:none;stroke:var(--accent);stroke-width:1.4"></rect>
+          <text x="530" y="261" text-anchor="middle" style="font-size:11px;fill:var(--text)">answer</text>
+          <text x="530" y="272" text-anchor="middle" style="font-size:11px;fill:var(--text)">restored?</text>
+        </svg>
+        <figcaption>In the patch run (bottom), everything runs on the corrupted input except L2, which is overwritten with the clean run's value. If the output shifts back toward the clean answer, L2 carries the information that matters.</figcaption>
+      </figure>
+
+      <p>
+        This is a causal intervention, not just a correlation. The logic is
+        similar to a controlled experiment: if changing only one thing
+        changes the outcome, that thing is doing something. The trick is
+        designing the clean/corrupted pair so the only relevant difference
+        is the thing you're trying to test.
+      </p>
+
+      <h2>The metric question</h2>
+
+      <p>
+        What counts as "the output changed"? The raw probability of the
+        correct token is one option, but it's noisy and hard to compare
+        across prompts.
+        <a href="https://arxiv.org/abs/2309.16042">Zhang and Nanda (2024)</a>
+        systematically examined how this choice affects the conclusions you
+        draw, and found that the answer can vary meaningfully depending on
+        which metric you use. In practice, the most common choice for
+        binary tasks is the <em>logit difference</em>: the difference in the
+        model's output logits between the correct and incorrect tokens. For
+        a prompt like "When Mary and John went to the store, John gave a
+        drink to," this is the logit of "Mary" minus the logit of "John."
+        It's a clean, scalar, signed number that measures not just whether
+        the model got it right, but how decisively.
+      </p>
+
+      <p>
+        Patching experiments then normalize this into a recovery score: 0
+        if the patch had no effect, 1 if it fully restored the clean
+        answer. Concretely, if $\Delta_{clean}$ is the logit difference on
+        the clean run and $\Delta_{corr}$ on the corrupted run, then
+      </p>
+
+      $$
+        \text{recovery} = \frac{\Delta_{patch} - \Delta_{corr}}{\Delta_{clean} - \Delta_{corr}}
+      $$
+
+      <p>
+        A recovery near 1 means patching that component almost fully
+        explains the behavior. Near 0 means it's not where the relevant
+        computation lives.
+      </p>
+
+      <h2>What it found: factual knowledge in GPT</h2>
+
+      <p>
+        One of the landmark applications is
+        <a href="https://arxiv.org/abs/2202.05262">Meng, Bau, and colleagues' 2022 study (ROME)</a>.
+        They wanted to know where GPT stores factual associations, things
+        like which city the Eiffel Tower is in. The clean input asked about
+        Paris; the corrupted input was the same prompt but with the subject
+        token noise-corrupted so the model's representation of "Eiffel Tower"
+        was degraded. Then they patched individual hidden states, one layer
+        and one token position at a time, sweeping over the whole network.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 560 260" role="img" aria-label="Grid heatmap sketch of activation patching recovery scores across layers and token positions">
+          <defs>
+            <linearGradient id="hm-grad" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0%" stop-color="var(--bg-rule)"></stop>
+              <stop offset="100%" stop-color="var(--accent)"></stop>
+            </linearGradient>
+          </defs>
+
+          <text x="260" y="18" text-anchor="middle" style="font-size:11px;font-style:italic;fill:var(--text-muted)">recovery score by layer and token position</text>
+
+          <!-- Y axis: layers -->
+          <text x="30" y="130" transform="rotate(-90 30 130)" text-anchor="middle" style="font-size:10px;fill:var(--text-muted)">layer (shallow to deep)</text>
+
+          <!-- X axis: token positions -->
+          <text x="260" y="245" text-anchor="middle" style="font-size:10px;fill:var(--text-muted)">token position</text>
+          <text x="98" y="257" text-anchor="middle" style="font-size:9px;fill:var(--text-muted)">subject tokens</text>
+          <text x="380" y="257" text-anchor="middle" style="font-size:9px;fill:var(--text-muted)">relation / last token</text>
+
+          <!-- grid: 6 rows (layers) x 8 columns (positions) -->
+          <!-- each cell is 60w x 30h, top-left at x=48, y=28 -->
+          <!-- opacity reflects illustrative recovery values:
+               subject cols + middle layers = high; edges = low -->
+
+          <!-- Row 1 (shallow) -->
+          <rect x="48" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.08"></rect>
+          <rect x="108" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.08"></rect>
+          <rect x="168" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="228" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.06"></rect>
+          <rect x="288" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.05"></rect>
+          <rect x="348" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="408" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.10"></rect>
+          <rect x="468" y="28" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.14"></rect>
+
+          <!-- Row 2 -->
+          <rect x="48" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="108" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.22"></rect>
+          <rect x="168" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.30"></rect>
+          <rect x="228" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.10"></rect>
+          <rect x="288" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.07"></rect>
+          <rect x="348" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.20"></rect>
+          <rect x="408" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.16"></rect>
+          <rect x="468" y="58" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.22"></rect>
+
+          <!-- Row 3 (mid shallow) -->
+          <rect x="48" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.15"></rect>
+          <rect x="108" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.35"></rect>
+          <rect x="168" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.72"></rect>
+          <rect x="228" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="288" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.08"></rect>
+          <rect x="348" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.28"></rect>
+          <rect x="408" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.20"></rect>
+          <rect x="468" y="88" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.32"></rect>
+
+          <!-- Row 4 (middle = hotspot for MLP on subject) -->
+          <rect x="48" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="108" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.42"></rect>
+          <rect x="168" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.90"></rect>
+          <rect x="228" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.14"></rect>
+          <rect x="288" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.09"></rect>
+          <rect x="348" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.30"></rect>
+          <rect x="408" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.22"></rect>
+          <rect x="468" y="118" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.40"></rect>
+
+          <!-- Row 5 (mid deep) -->
+          <rect x="48" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.10"></rect>
+          <rect x="108" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.30"></rect>
+          <rect x="168" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.60"></rect>
+          <rect x="228" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="288" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.10"></rect>
+          <rect x="348" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.25"></rect>
+          <rect x="408" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.20"></rect>
+          <rect x="468" y="148" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.32"></rect>
+
+          <!-- Row 6 (deep) -->
+          <rect x="48" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.07"></rect>
+          <rect x="108" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.12"></rect>
+          <rect x="168" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.20"></rect>
+          <rect x="228" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.10"></rect>
+          <rect x="288" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.08"></rect>
+          <rect x="348" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.20"></rect>
+          <rect x="408" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.18"></rect>
+          <rect x="468" y="178" width="60" height="30" rx="1" style="fill:var(--accent);opacity:0.24"></rect>
+
+          <!-- Legend -->
+          <rect x="340" y="210" width="180" height="12" rx="2" style="fill:url(#hm-grad)"></rect>
+          <text x="340" y="236" style="font-size:9px;fill:var(--text-muted)">low recovery</text>
+          <text x="520" y="236" text-anchor="end" style="font-size:9px;fill:var(--text-muted)">high recovery</text>
+        </svg>
+        <figcaption>Illustrative sketch of a causal tracing heatmap. The bright spot around middle layers and the last subject token position reflects the general pattern ROME found: MLP activations at those coordinates mediate factual recall. This is not a reproduction of any number from the paper.</figcaption>
+      </figure>
+
+      <p>
+        The results showed a clear hotspot: patching MLP activations at
+        middle-layer positions corresponding to the last token of the
+        subject ("Tower" in "Eiffel Tower") restored the model's factual
+        prediction far more than patching anywhere else. This pointed to
+        feed-forward layers in the middle of the network as the primary
+        store of factual associations, a finding Meng et al. then acted on
+        by editing those specific weights to change facts the model knew.
+      </p>
+
+      <h2>What it found: circuits in GPT-2</h2>
+
+      <p>
+        A different flavor of patching, called <em>path patching</em>, was
+        introduced by
+        <a href="https://arxiv.org/abs/2211.00593">Wang, Variengien, Conmy, Shlegeris, and Steinhardt</a>
+        in their 2022 study of indirect object identification (IOI) in
+        GPT-2 small. The task is simple: given "When Mary and John went to
+        the store, John gave a drink to," predict "Mary." Instead of
+        patching whole hidden states, path patching asks which specific
+        connections between specific attention heads carry the important
+        signal. Rather than sweeping every activation, it traces the
+        computation backward from the output, iteratively narrowing in on
+        the subgraph that matters.
+      </p>
+
+      <p>
+        This led to the identification of 26 attention heads across seven
+        functional classes doing the task together. Some heads notice when a
+        name appears twice and suppress the repeated one. Others copy the
+        remaining name to the output position. The result was a fairly
+        complete mechanistic account of a linguistic behavior, not just a
+        localization but an algorithm.
+      </p>
+
+      <h2>What it doesn't tell you</h2>
+
+      <p>
+        Patching is strong evidence for causal relevance, but it has its
+        own subtleties. A component can score high on a patch sweep because
+        it carries the relevant signal, or because it's a bottleneck that
+        everything else flows through. These look the same from the outside.
+        The technique also makes a counterfactual claim that depends on your
+        corrupted input: if the corrupted input introduces artifacts of its
+        own (for instance, noise-corrupted token embeddings might not be
+        realistic inputs to the components that follow), the signal you're
+        measuring gets muddier.
+        <a href="https://arxiv.org/abs/2404.15255">Heimersheim and Nanda's 2024 guide</a>
+        is a good practical treatment of these traps.
+      </p>
+
+      <p>
+        There's also the "backup behavior" problem. Some models have
+        redundant components that are normally quiet but activate when
+        something is patched out, making it look like the patched component
+        wasn't important when it actually was. Whether the component you
+        patched is necessary, or sufficient, or both, matters, and a single
+        patch sweep doesn't tell you all three.
+      </p>
+
+      <h2>How it connects to probing</h2>
+
+      <p>
+        In my <a href="linear-probing-in-interpretability.html">post on linear probing</a>,
+        I mentioned that probes tell you what's decodable, not what's used.
+        Activation patching is the other half of that sentence. Together,
+        they form a minimal two-step check: probe to find candidate
+        directions or layers that correlate with a property, then patch to
+        see whether those directions are causally upstream of the behavior.
+        Neither step alone is conclusive. Used together, they can make a
+        genuinely strong argument, which is exactly the structure of the
+        Othello-GPT result and the structure we tried to use in our own
+        work on ordinal representations.
+      </p>
+
+      <p>
+        If you want to go further, attribution patching, described by
+        <a href="https://www.neelnanda.io/mechanistic-interpretability/attribution-patching">Nanda (2023)</a>,
+        approximates full activation patching using gradients, which makes
+        it practical to run over every edge in a large model's computation
+        graph in a single backward pass rather than thousands of forward
+        passes.
+      </p>
+
+    </article>
+
+    <div class="post-footer-nav">
+      <a href="index.html">&larr; Back to all posts</a>
+      <p class="view-count" id="view-count"></p>
+    </div>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      &copy; 2026 Sharvi Tomar.
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var el = document.getElementById('view-count');
+      if (!el) return;
+      var path = encodeURIComponent(window.location.pathname);
+      fetch('https://tomarsharvi24.goatcounter.com/counter/' + path + '.json')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(r); })
+        .then(function (data) {
+          if (data && data.count) {
+            el.textContent = data.count + ' views';
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
+
+</body>
+</html>
